@@ -294,6 +294,7 @@ class MainActivity : AppCompatActivity() {
 
         bindViews()
         tvContent.setTextIsSelectable(true)   // 본문 길게 눌러 복사
+        tvContent.highlightColor = Color.TRANSPARENT   // 선택 시 검은 배경 음영 제거 (시작·끝 핸들만 표시)
         buildKeyMapRows()
         setupImeInsets()
         applyButtonBorders()
@@ -522,7 +523,6 @@ class MainActivity : AppCompatActivity() {
         saveBookList()
         setSelectMode(false)
         refreshFileListUI()
-        Toast.makeText(this, "삭제되었습니다.", Toast.LENGTH_SHORT).show()
     }
 
     // ───────── 리스너 ─────────
