@@ -27,6 +27,13 @@ android {
     kotlinOptions {
         jvmTarget = '17'
     }
+
+    // 생성되는 APK 파일명을 T-Reader.apk로 변경
+    applicationVariants.all { variant ->
+        variant.outputs.all {
+            outputFileName = "T-Reader.apk"
+        }
+    }
 }
 
 dependencies {
