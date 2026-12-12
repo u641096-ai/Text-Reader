@@ -6,8 +6,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.Paint
-import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -64,13 +66,43 @@ class BracketTextView @JvmOverloads constructor(
     defStyleAttr: Int = android.R.attr.textViewStyle
 ) : AppCompatTextView(context, attrs, defStyleAttr) {
 
-    private val bracketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val markerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.BLACK
         style = Paint.Style.STROKE
-        strokeJoin = Paint.Join.MITER
-        strokeCap = Paint.Cap.SQUARE
+        strokeWidth = 2f * resources.displayMetrics.density
     }
-    private val bracketPath = Path()
+    private val tickLen = 5f * resources.displayMetrics.density
+
+    init {
+        highlightColor = Color.TRANSPARENT
+        hideSelectionHandles()
+    }
+
+    override fun setTextIsSelectable(selectable: Boolean) {
+        super.setTextIsSelectable(selectable)
+        if (selectable) hideSelectionHandles()
+    }
+
+    private fun makeInvisibleHandle(sizePx: Int): Drawable = object : Drawable() {
+        override fun draw(canvas: Canvas) {
+            // 물방울 핸들을 그리지 않고 드래그 터치 영역만 유지
+        }
+        override fun setAlpha(alpha: Int) {}
+        override fun setColorFilter(colorFilter: ColorFilter?) {}
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSPARENT
+        override fun getIntrinsicWidth(): Int = sizePx
+        override fun getIntrinsicHeight(): Int = sizePx
+    }
+
+    private fun hideSelectionHandles() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val handleSize = (32f * resources.displayMetrics.density).toInt()
+            setTextSelectHandle(makeInvisibleHandle(handleSize))
+            setTextSelectHandleLeft(makeInvisibleHandle(handleSize))
+            setTextSelectHandleRight(makeInvisibleHandle(handleSize))
+        }
+    }
 
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)
@@ -79,52 +111,57 @@ class BracketTextView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val textLayout = layout ?: return
-        val len = text?.length ?: return
+        val l = layout ?: return
+        val content = text ?: return
         if (!hasSelection()) return
 
-        val start = minOf(selectionStart, selectionEnd).coerceIn(0, len)
-        val end = maxOf(selectionStart, selectionEnd).coerceIn(0, len)
-        if (start >= end) return
+        val s = minOf(selectionStart, selectionEnd)
+        val e = maxOf(selectionStart, selectionEnd)
+        if (s < 0 || e <= s || s >= content.length) return
+        val safeE = e.coerceAtMost(content.length)
 
-        val fm = paint.fontMetrics
-        val lineSpan = (fm.descent - fm.ascent).coerceAtLeast(1f)
-        bracketPaint.strokeWidth = maxOf(dp(1.6f), lineSpan * 0.07f)
-        val hookW = maxOf(dp(4.5f), lineSpan * 0.2f)
+        val halfStroke = markerPaint.strokeWidth / 2f
 
-        val padLeft = totalPaddingLeft.toFloat()
-        val padTop = totalPaddingTop.toFloat()
+        // 선택 시작 지점 '[' 표시
+        val startLine = l.getLineForOffset(s)
+        val startX = (totalPaddingLeft + l.getPrimaryHorizontal(s))
+            .coerceIn(halfStroke, width - halfStroke)
+        val startTop = totalPaddingTop + maxOf(
+            l.getLineTop(startLine),
+            l.getLineBaseline(startLine) + l.getLineAscent(startLine)
+        ).toFloat()
+        val startBottom = totalPaddingTop + minOf(
+            l.getLineBottom(startLine),
+            l.getLineBaseline(startLine) + l.getLineDescent(startLine)
+        ).toFloat()
 
-        // 시작점 [
-        val startLine = textLayout.getLineForOffset(start)
-        val startBase = padTop + textLayout.getLineBaseline(startLine)
-        val startTop = startBase + fm.ascent
-        val startBottom = startBase + fm.descent
-        val startX = padLeft + textLayout.getPrimaryHorizontal(start)
+        canvas.drawLine(startX, startTop, startX, startBottom, markerPaint)
+        canvas.drawLine(startX, startTop, (startX + tickLen).coerceAtMost(width.toFloat()), startTop, markerPaint)
+        canvas.drawLine(startX, startBottom, (startX + tickLen).coerceAtMost(width.toFloat()), startBottom, markerPaint)
 
-        // 끝지점 ]
-        val endLine = textLayout.getLineForOffset(end)
-        val endBase = padTop + textLayout.getLineBaseline(endLine)
-        val endTop = endBase + fm.ascent
-        val endBottom = endBase + fm.descent
-        val endX = padLeft + textLayout.getPrimaryHorizontal(end)
+        // 선택 끝 지점 ']' 표시
+        val lastCharIdx = (safeE - 1).coerceIn(0, content.length - 1)
+        val endLineByLastChar = l.getLineForOffset(lastCharIdx)
+        val endLineByE = l.getLineForOffset(safeE)
+        val (endLine, rawEndX) = if (endLineByE == endLineByLastChar) {
+            endLineByE to (totalPaddingLeft + l.getPrimaryHorizontal(safeE))
+        } else {
+            endLineByLastChar to (totalPaddingLeft + l.getLineRight(endLineByLastChar))
+        }
+        val endX = rawEndX.coerceIn(halfStroke, width - halfStroke)
+        val endTop = totalPaddingTop + maxOf(
+            l.getLineTop(endLine),
+            l.getLineBaseline(endLine) + l.getLineAscent(endLine)
+        ).toFloat()
+        val endBottom = totalPaddingTop + minOf(
+            l.getLineBottom(endLine),
+            l.getLineBaseline(endLine) + l.getLineDescent(endLine)
+        ).toFloat()
 
-        bracketPath.reset()
-        bracketPath.moveTo(startX + hookW, startTop)
-        bracketPath.lineTo(startX, startTop)
-        bracketPath.lineTo(startX, startBottom)
-        bracketPath.lineTo(startX + hookW, startBottom)
-
-        bracketPath.moveTo(endX - hookW, endTop)
-        bracketPath.lineTo(endX, endTop)
-        bracketPath.lineTo(endX, endBottom)
-        bracketPath.lineTo(endX - hookW, endBottom)
-
-        canvas.drawPath(bracketPath, bracketPaint)
+        canvas.drawLine(endX, endTop, endX, endBottom, markerPaint)
+        canvas.drawLine((endX - tickLen).coerceAtLeast(0f), endTop, endX, endTop, markerPaint)
+        canvas.drawLine((endX - tickLen).coerceAtLeast(0f), endBottom, endX, endBottom, markerPaint)
     }
-
-    private fun dp(v: Float): Float =
-        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
 }
 
 class MainActivity : AppCompatActivity() {
@@ -368,19 +405,6 @@ class MainActivity : AppCompatActivity() {
         bindViews()
         tvContent.setTextIsSelectable(true)   // 본문 길게 눌러 복사
         tvContent.highlightColor = Color.TRANSPARENT   // 선택 시 검은 배경 음영 제거
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val handleSize = dpToPx(32f)
-            val leftHandle = GradientDrawable().apply {
-                setColor(Color.TRANSPARENT)
-                setSize(handleSize, handleSize)
-            }
-            val rightHandle = GradientDrawable().apply {
-                setColor(Color.TRANSPARENT)
-                setSize(handleSize, handleSize)
-            }
-            tvContent.setTextSelectHandleLeft(leftHandle)
-            tvContent.setTextSelectHandleRight(rightHandle)
-        }
         buildKeyMapRows()
         setupImeInsets()
         applyButtonBorders()
@@ -945,211 +969,4 @@ class MainActivity : AppCompatActivity() {
         if (keepPlayer) {
             syncAudioUi()
         } else {
-            val linkedAudio = prefs.getString("audio_$uriStr", "") ?: ""
-            if (linkedAudio.isNotEmpty()) preparePlayer(linkedAudio)
-        }
-    }
-
-    // ───────── 문단 간격(빈 줄 높이) ─────────
-    // 글자 수는 바꾸지 않고, 빈 줄의 높이만 배수로 조절 (1.0 = 기존과 동일, 0 = 빈 줄 숨김)
-    private class BlankLineSpan(private val factor: Float) : LineHeightSpan {
-        override fun chooseHeight(
-            text: CharSequence, start: Int, end: Int,
-            spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt
-        ) {
-            fm.ascent = (fm.ascent * factor).toInt()
-            fm.descent = (fm.descent * factor).toInt()
-            fm.top = (fm.top * factor).toInt()
-            fm.bottom = (fm.bottom * factor).toInt()
-        }
-    }
-
-    private fun scanBlankLines(text: String): Pair<IntArray, IntArray> {
-        val starts = ArrayList<Int>()
-        val ends = ArrayList<Int>()
-        val n = text.length
-        var ls = 0
-        while (ls < n) {
-            var nl = text.indexOf('\n', ls)
-            val hasNl = nl != -1
-            if (!hasNl) nl = n
-            var blank = true
-            var i = ls
-            while (i < nl) {
-                if (!text[i].isWhitespace()) { blank = false; break }
-                i++
-            }
-            if (blank && hasNl) {
-                starts.add(ls)
-                ends.add(nl + 1)
-            }
-            ls = nl + 1
-        }
-        return Pair(starts.toIntArray(), ends.toIntArray())
-    }
-
-    private fun renderBody() {
-        tvContent.clearFocus()
-        if (paragraphGap == 1.0f || blankStarts.isEmpty()) {
-            tvContent.setText(fullText, TextView.BufferType.NORMAL)
-        } else {
-            val sp = SpannableString(fullText)
-            for (i in blankStarts.indices) {
-                sp.setSpan(
-                    BlankLineSpan(paragraphGap), blankStarts[i], blankEnds[i],
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                )
-            }
-            tvContent.setText(sp, TextView.BufferType.SPANNABLE)
-        }
-    }
-
-    // 레이아웃이 완료된 뒤(그리기 직전)에 저장된 글자 위치로 스크롤
-    private fun restoreScroll(offset: Int) {
-        val myToken = ++restoreToken
-        isRestoring = true
-        var done = false
-
-        fun finish() {
-            if (done || myToken != restoreToken) return
-            done = true
-            applyScrollToOffset(offset)
-            isRestoring = false
-            updatePageInfoOnScroll()
-        }
-
-        val listener = object : ViewTreeObserver.OnPreDrawListener {
-            override fun onPreDraw(): Boolean {
-                val vto = tvContent.viewTreeObserver
-                if (vto.isAlive) vto.removeOnPreDrawListener(this)
-                finish()
-                return true
-            }
-        }
-        tvContent.viewTreeObserver.addOnPreDrawListener(listener)
-        tvContent.requestLayout()
-        // 안전장치: 혹시 그리기 콜백이 오지 않아도 복원 플래그가 영구히 남지 않도록
-        uiHandler.postDelayed({
-            if (myToken == restoreToken) {
-                if (!done) finish()
-                isRestoring = false
-            }
-        }, 3000)
-    }
-
-    private fun readTextFile(uriStr: String): String? {
-        val bytes = contentResolver.openInputStream(Uri.parse(uriStr))?.use { it.readBytes() }
-            ?: return null
-        return decodeBytes(bytes)
-    }
-
-    // 본문도 NFC로 통일 (맥/일부 앱에서 만든 분해형 한글 파일도 검색되도록)
-    private fun decodeBytes(bytes: ByteArray): String =
-        Normalizer.normalize(decodeRaw(bytes), Normalizer.Form.NFC)
-
-    private fun decodeRaw(bytes: ByteArray): String {
-        // UTF-16 BOM
-        if (bytes.size >= 2) {
-            val b0 = bytes[0].toInt() and 0xFF
-            val b1 = bytes[1].toInt() and 0xFF
-            if (b0 == 0xFF && b1 == 0xFE) return String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
-            if (b0 == 0xFE && b1 == 0xFF) return String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
-        }
-        // 엄격한 UTF-8 → 실패하면 한글 ANSI(CP949/EUC-KR)
-        return try {
-            Charsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(bytes))
-                .toString()
-        } catch (e: CharacterCodingException) {
-            val cs = try { Charset.forName("MS949") } catch (_: Exception) { Charset.forName("EUC-KR") }
-            String(bytes, cs)
-        }
-    }
-
-    // 글자 오프셋 → Y좌표로 변환해 스크롤 (저장 없이 이동만)
-    private fun applyScrollToOffset(offset: Int) {
-        val layout = tvContent.layout ?: return
-        val safeOffset = offset.coerceIn(0, fullText.length)
-        val line = layout.getLineForOffset(safeOffset)
-        scrollView.scrollTo(0, layout.getLineTop(line))
-        currentCharOffset = safeOffset
-    }
-
-    // 검색 이동 등 사용자 동작용 (이동 + 저장)
-    private fun scrollToOffset(offset: Int) {
-        applyScrollToOffset(offset)
-        saveCurrentState()
-    }
-
-    // 현재 스크롤 위치 기준 현재 줄 글자 위치 및 페이지 번호 계산
-    private fun updatePageInfoOnScroll() {
-        val layout = tvContent.layout ?: return
-        val scrollY = scrollView.scrollY
-        val viewHeight = scrollView.height
-        val contentHeight = tvContent.height
-
-        if (viewHeight > 0 && contentHeight > 0) {
-            val totalPages = ((contentHeight + viewHeight - 1) / viewHeight).coerceAtLeast(1)
-            val currentPage = ((scrollY + viewHeight / 2) / viewHeight + 1).coerceIn(1, totalPages)
-            tvPageInfo.text = "$currentPage/$totalPages"
-        }
-
-        val topLine = layout.getLineForVertical(scrollY.coerceAtLeast(0))
-        currentCharOffset = layout.getLineStart(topLine)
-        scheduleSave()                     // 스크롤 중 매번 저장하지 않고 잠깐 모아서 저장
-    }
-
-    // ───────── 저장/복원 ─────────
-    private fun scheduleSave() {
-        uiHandler.removeCallbacks(saveRunnable)
-        uiHandler.postDelayed(saveRunnable, 500)
-    }
-
-    private fun saveCurrentState() {
-        saveAudioPosition()
-        val editor = prefs.edit()
-        val screenToSave = if (currentScreen == "SETTINGS") previousScreenBeforeSettings else currentScreen
-        editor.putString("last_screen", screenToSave)
-
-        if (currentUriString.isNotEmpty()) {
-            editor.putString("last_uri", currentUriString)
-            editor.putInt("offset_$currentUriString", currentCharOffset)
-        }
-        editor.apply()
-    }
-
-    private fun saveBookList() {
-        val arr = JSONArray()
-        for (item in bookList) {
-            val obj = JSONObject()
-            obj.put("uri", item.uri)
-            obj.put("name", item.name)
-            arr.put(obj)
-        }
-        prefs.edit().putString("book_list", arr.toString()).apply()
-    }
-
-    private fun loadSavedPreferences() {
-        boxHeightDp = prefs.getFloat("box_height_dp", 40f)
-        btnTextSizeSp = prefs.getFloat("btn_text_size", 15f)
-        listTextSizeSp = prefs.getFloat("list_text_size", 17f)
-        listSpacingDp = prefs.getFloat("list_spacing_dp", 4f)
-        bodyTextSizeSp = prefs.getFloat("body_text_size", 20f)
-        bodySpacing = prefs.getFloat("body_line_spacing", 1.35f)
-        pageTextSizeSp = prefs.getFloat("page_text_size", 14f)
-        rewindSeconds = prefs.getInt("audio_rewind_seconds", 10).coerceIn(1, 600)
-        forwardSeconds = prefs.getInt("audio_forward_seconds", 10).coerceIn(1, 600)
-        paragraphGap = prefs.getFloat("paragraph_gap", 1.0f)
-        for (i in keyCodes.indices) keyCodes[i] = prefs.getInt(keyPrefNames[i], 0)
-
-        bookList.clear()
-        val jsonStr = prefs.getString("book_list", "") ?: ""
-        try {
-            val arr = JSONArray(jsonStr)
-            for (i in 0 until arr.length()) {
-                val obj = arr.getJSONObject(i)
-                bookList.add(BookItem(obj.getString("uri"), obj.getString("name")))
-            }
-        } catch (_:
+            val linkedAudio = prefs.getString("audio_$uriStr", "") ?:
