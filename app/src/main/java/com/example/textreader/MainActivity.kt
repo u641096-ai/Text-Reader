@@ -4,23 +4,26 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
-import android.os.Build
-import android.os.PowerManager
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.OpenableColumns
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.LineHeightSpan
+import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -41,18 +44,88 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.AppCompatTextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import org.json.JSONArray
 import org.json.JSONObject
-import java.text.Normalizer
-import java.util.Locale
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
+import java.text.Normalizer
+import java.util.Locale
+
+class BracketTextView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = android.R.attr.textViewStyle
+) : AppCompatTextView(context, attrs, defStyleAttr) {
+
+    private val bracketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.BLACK
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.MITER
+        strokeCap = Paint.Cap.SQUARE
+    }
+    private val bracketPath = Path()
+
+    override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+        super.onSelectionChanged(selStart, selEnd)
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val textLayout = layout ?: return
+        val len = text?.length ?: return
+        if (!hasSelection()) return
+
+        val start = minOf(selectionStart, selectionEnd).coerceIn(0, len)
+        val end = maxOf(selectionStart, selectionEnd).coerceIn(0, len)
+        if (start >= end) return
+
+        val fm = paint.fontMetrics
+        val lineSpan = (fm.descent - fm.ascent).coerceAtLeast(1f)
+        bracketPaint.strokeWidth = maxOf(dp(1.6f), lineSpan * 0.07f)
+        val hookW = maxOf(dp(4.5f), lineSpan * 0.2f)
+
+        val padLeft = totalPaddingLeft.toFloat()
+        val padTop = totalPaddingTop.toFloat()
+
+        // 시작점 [
+        val startLine = textLayout.getLineForOffset(start)
+        val startBase = padTop + textLayout.getLineBaseline(startLine)
+        val startTop = startBase + fm.ascent
+        val startBottom = startBase + fm.descent
+        val startX = padLeft + textLayout.getPrimaryHorizontal(start)
+
+        // 끝지점 ]
+        val endLine = textLayout.getLineForOffset(end)
+        val endBase = padTop + textLayout.getLineBaseline(endLine)
+        val endTop = endBase + fm.ascent
+        val endBottom = endBase + fm.descent
+        val endX = padLeft + textLayout.getPrimaryHorizontal(end)
+
+        bracketPath.reset()
+        bracketPath.moveTo(startX + hookW, startTop)
+        bracketPath.lineTo(startX, startTop)
+        bracketPath.lineTo(startX, startBottom)
+        bracketPath.lineTo(startX + hookW, startBottom)
+
+        bracketPath.moveTo(endX - hookW, endTop)
+        bracketPath.lineTo(endX, endTop)
+        bracketPath.lineTo(endX, endBottom)
+        bracketPath.lineTo(endX - hookW, endBottom)
+
+        canvas.drawPath(bracketPath, bracketPaint)
+    }
+
+    private fun dp(v: Float): Float =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
+}
 
 class MainActivity : AppCompatActivity() {
 
@@ -294,7 +367,20 @@ class MainActivity : AppCompatActivity() {
 
         bindViews()
         tvContent.setTextIsSelectable(true)   // 본문 길게 눌러 복사
-        tvContent.highlightColor = Color.TRANSPARENT   // 선택 시 검은 배경 음영 제거 (시작·끝 핸들만 표시)
+        tvContent.highlightColor = Color.TRANSPARENT   // 선택 시 검은 배경 음영 제거
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val handleSize = dpToPx(32f)
+            val leftHandle = GradientDrawable().apply {
+                setColor(Color.TRANSPARENT)
+                setSize(handleSize, handleSize)
+            }
+            val rightHandle = GradientDrawable().apply {
+                setColor(Color.TRANSPARENT)
+                setSize(handleSize, handleSize)
+            }
+            tvContent.setTextSelectHandleLeft(leftHandle)
+            tvContent.setTextSelectHandleRight(rightHandle)
+        }
         buildKeyMapRows()
         setupImeInsets()
         applyButtonBorders()
@@ -1066,529 +1152,4 @@ class MainActivity : AppCompatActivity() {
                 val obj = arr.getJSONObject(i)
                 bookList.add(BookItem(obj.getString("uri"), obj.getString("name")))
             }
-        } catch (_: Exception) { }
-    }
-
-    private fun refreshFileListUI() {
-        fileAdapter.notifyDataSetChanged()
-        tvEmptyHome.visibility = if (bookList.isEmpty()) View.VISIBLE else View.GONE
-    }
-
-    private fun getFileName(uri: Uri): String {
-        var result = "문서.txt"
-        try {
-            contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (idx >= 0) result = cursor.getString(idx) ?: result
-                }
-            }
-        } catch (_: Exception) { }
-        return result
-    }
-
-    private fun dpToPx(dp: Float): Int {
-        return TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP, dp, resources.displayMetrics
-        ).toInt()
-    }
-
-    // ═════════════ 오디오 재생 (❖ ↹ ▶ ⏮ ⏭ 오디오재생바) ═════════════
-    private fun setupAudioControls() {
-        btnAudioLink.setOnClickListener {
-            if (currentUriString.isEmpty()) {
-                Toast.makeText(this, "먼저 파일을 열어주세요.", Toast.LENGTH_SHORT).show()
-            } else {
-                audioPickerLauncher.launch(arrayOf("audio/*"))
-            }
-        }
-        // ❖ 길게 누르면 연결 해제
-        btnAudioLink.setOnLongClickListener {
-            if (currentUriString.isNotEmpty() &&
-                !prefs.getString("audio_$currentUriString", "").isNullOrEmpty()
-            ) {
-                releasePlayer(save = false)
-                prefs.edit()
-                    .remove("audio_$currentUriString")
-                    .remove("audiopos_$currentUriString")
-                    .apply()
-                Toast.makeText(this, "오디오 연결을 해제했습니다.", Toast.LENGTH_SHORT).show()
-            }
-            true
-        }
-        btnAbRepeat.setOnClickListener { toggleAbRepeat() }
-        btnPlayPause.setOnClickListener { togglePlayPause() }
-        btnRewind.setOnClickListener { seekBySeconds(-rewindSeconds) }
-        btnForward.setOnClickListener { seekBySeconds(forwardSeconds) }
-
-        seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser && isPlayerPrepared) {
-                    try { mediaPlayer?.seekTo(progress) } catch (_: Exception) { }
-                    updateTimeLabel()
-                }
-            }
-            override fun onStartTrackingTouch(sb: SeekBar?) {}
-            override fun onStopTrackingTouch(sb: SeekBar?) {}
-        })
-        setAudioControlsEnabled(false)
-    }
-
-    private fun setAudioControlsEnabled(enabled: Boolean) {
-        for (b in listOf(btnAbRepeat, btnPlayPause, btnRewind, btnForward)) {
-            b.isEnabled = enabled
-            b.alpha = if (enabled) 1f else 0.35f
-        }
-        seekBar.isEnabled = enabled
-    }
-
-    private fun preparePlayer(uriStr: String) {
-        releasePlayer()
-        val boundBook = currentUriString
-        playerBookUri = boundBook
-        tvAudioTime.text = "준비 중..."
-        try {
-            val newPlayer = MediaPlayer()
-            newPlayer.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .build()
-            )
-            // 화면이 꺼져도 재생 유지 (매니페스트에 WAKE_LOCK 권한이 있을 때만 동작)
-            if (checkSelfPermission(android.Manifest.permission.WAKE_LOCK) ==
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                newPlayer.setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
-            }
-            newPlayer.setDataSource(applicationContext, Uri.parse(uriStr))
-            newPlayer.setOnPreparedListener { mp ->
-                if (mp !== mediaPlayer) return@setOnPreparedListener
-                isPlayerPrepared = true
-                setAudioControlsEnabled(true)
-                btnPlayPause.text = "▶"
-                seekBar.max = maxOf(mp.duration, 0)
-                // 직전에 듣던 위치 복원
-                val savedPos = prefs.getInt("audiopos_$boundBook", 0)
-                if (savedPos > 0 && savedPos < mp.duration) {
-                    try { mp.seekTo(savedPos) } catch (_: Exception) { }
-                    seekBar.progress = savedPos
-                }
-                updateTimeLabel()
-            }
-            newPlayer.setOnCompletionListener { completed ->
-                if (completed !== mediaPlayer) return@setOnCompletionListener
-                if (abRepeatState == 2 && abEndMs > abStartMs) {
-                    try {
-                        completed.seekTo(abStartMs)
-                        completed.start()
-                        btnPlayPause.text = "❚❚"
-                        startProgressUpdater()
-                    } catch (_: IllegalStateException) {
-                        btnPlayPause.text = "▶"
-                        abandonAudioFocus()
-                    }
-                } else {
-                    try { completed.seekTo(0) } catch (_: Exception) { }
-                    seekBar.progress = 0
-                    btnPlayPause.text = "▶"
-                    abandonAudioFocus()
-                    stopKeepAlive()
-                    updateTimeLabel()
-                }
-            }
-            newPlayer.setOnErrorListener { mp, _, _ ->
-                if (mp === mediaPlayer) {
-                    releasePlayer(save = false)
-                    tvAudioTime.text = "오디오 오류"
-                }
-                true
-            }
-            mediaPlayer = newPlayer
-            newPlayer.prepareAsync()
-        } catch (e: Exception) {
-            releasePlayer(save = false)
-            tvAudioTime.text = "재생 불가"
-            Toast.makeText(this, "오디오를 열 수 없습니다. ❖로 다시 연결해 보세요.", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    private fun togglePlayPause() {
-        val mp = mediaPlayer ?: return
-        if (!isPlayerPrepared) return
-        try {
-            if (mp.isPlaying) {
-                mp.pause()
-                btnPlayPause.text = "▶"
-                pausedByTransientLoss = false
-                abandonAudioFocus()
-                stopKeepAlive()
-            } else {
-                requestAudioFocus()
-                mp.start()
-                btnPlayPause.text = "❚❚"
-                startProgressUpdater()
-                startKeepAlive()
-            }
-        } catch (_: IllegalStateException) { }
-    }
-
-    /** 오디오 포커스를 잃었을 때(전화, 다른 앱 재생 등)나 홈으로 나갈 때 일시정지 */
-    private fun pausePlayback() {
-        val mp = mediaPlayer ?: return
-        if (!isPlayerPrepared) return
-        try {
-            if (mp.isPlaying) mp.pause()
-        } catch (_: IllegalStateException) { }
-        btnPlayPause.text = "▶"
-        pausedByTransientLoss = false
-        abandonAudioFocus()
-        stopKeepAlive()
-    }
-
-    // 백그라운드(다른 앱·바탕화면)에서도 재생이 끊기지 않도록 포그라운드 서비스로 앱을 유지
-    private fun startKeepAlive() {
-        if (Build.VERSION.SDK_INT >= 33 && !askedNotificationPermission &&
-            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            askedNotificationPermission = true
-            try { notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) } catch (_: Exception) { }
-        }
-        AudioKeepAliveService.onStopRequested = { pausePlayback() }
-        try { AudioKeepAliveService.start(this) } catch (_: Exception) { }
-    }
-
-    private fun stopKeepAlive() {
-        try { AudioKeepAliveService.stop(this) } catch (_: Exception) { }
-    }
-
-    // 앱으로 돌아왔을 때(또는 같은 책을 다시 열 때) 재생 UI를 현재 재생 상태에 맞춤
-    private fun syncAudioUi() {
-        val mp = mediaPlayer ?: return
-        if (!isPlayerPrepared) return
-        try {
-            setAudioControlsEnabled(true)
-            seekBar.max = maxOf(mp.duration, 0)
-            seekBar.progress = mp.currentPosition
-            btnPlayPause.text = if (mp.isPlaying) "❚❚" else "▶"
-            updateTimeLabel()
-            updateAbStatus()
-            if (mp.isPlaying) startProgressUpdater()
-        } catch (_: IllegalStateException) { }
-    }
-
-    private fun requestAudioFocus() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        try {
-            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                .setWillPauseWhenDucked(false)
-                .setOnAudioFocusChangeListener(audioFocusListener)
-                .build()
-                .also { audioFocusRequest = it }
-            am.requestAudioFocus(req)
-        } catch (_: Exception) { }
-    }
-
-    private fun abandonAudioFocus() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val req = audioFocusRequest ?: return
-        try {
-            (getSystemService(Context.AUDIO_SERVICE) as AudioManager).abandonAudioFocusRequest(req)
-        } catch (_: Exception) { }
-    }
-
-    private fun seekBySeconds(deltaSec: Int) {
-        val mp = mediaPlayer ?: return
-        if (!isPlayerPrepared) return
-        try {
-            val dur = mp.duration
-            if (dur <= 0) return
-            val target = (mp.currentPosition + deltaSec * 1000).coerceIn(0, dur)
-            mp.seekTo(target)
-            seekBar.progress = target
-            updateTimeLabel()
-        } catch (_: IllegalStateException) { }
-    }
-
-    private fun startProgressUpdater() {
-        uiHandler.removeCallbacks(progressRunnable)
-        uiHandler.post(progressRunnable)
-    }
-
-    // ↹ A-B 구간 반복: 첫 클릭 A 지정, 두 번째 클릭 B 지정, 세 번째 클릭 해제
-    private fun toggleAbRepeat() {
-        val mp = mediaPlayer
-        if (!isPlayerPrepared || mp == null) {
-            Toast.makeText(this, "오디오가 준비된 뒤 사용할 수 있습니다.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        try {
-            when (abRepeatState) {
-                0 -> {
-                    abStartMs = mp.currentPosition.coerceIn(0, maxOf(mp.duration, 0))
-                    abEndMs = -1
-                    abRepeatState = 1
-                    updateAbStatus()
-                    Toast.makeText(this, "A 시작점 설정", Toast.LENGTH_SHORT).show()
-                }
-                1 -> {
-                    val candidateEnd = mp.currentPosition.coerceIn(0, maxOf(mp.duration, 0))
-                    if (candidateEnd <= abStartMs) {
-                        Toast.makeText(this, "B 지점은 A 지점보다 뒤에 설정하세요.", Toast.LENGTH_SHORT).show()
-                        return
-                    }
-                    abEndMs = candidateEnd
-                    abRepeatState = 2
-                    updateAbStatus()
-                    mp.seekTo(abStartMs)
-                    seekBar.progress = abStartMs
-                    updateTimeLabel()
-                    if (mp.isPlaying) startProgressUpdater()
-                    Toast.makeText(this, "A-B 구간 반복 시작", Toast.LENGTH_SHORT).show()
-                }
-                else -> {
-                    clearAbRepeat()
-                    Toast.makeText(this, "A-B 반복 해제", Toast.LENGTH_SHORT).show()
-                }
-            }
-        } catch (_: IllegalStateException) {
-            Toast.makeText(this, "구간 반복을 설정할 수 없습니다.", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun updateAbStatus() {
-        if (abRepeatState == 0) {
-            tvAbStatus.text = ""
-            tvAbStatus.visibility = View.GONE
-            return
-        }
-        val aText = "A ${formatAudioPosition(abStartMs)}"
-        val bText = if (abRepeatState == 2) "B ${formatAudioPosition(abEndMs)}" else "B --:--"
-        tvAbStatus.text = "$aText  $bText"
-        tvAbStatus.visibility = View.VISIBLE
-    }
-
-    private fun formatAudioPosition(positionMs: Int): String {
-        val totalSeconds = maxOf(positionMs, 0) / 1000
-        return String.format(Locale.US, "%02d:%02d", totalSeconds / 60, totalSeconds % 60)
-    }
-
-    private fun clearAbRepeat() {
-        abRepeatState = 0
-        abStartMs = -1
-        abEndMs = -1
-        updateAbStatus()
-    }
-
-    private fun updateTimeLabel() {
-        val mp = mediaPlayer ?: return
-        if (!isPlayerPrepared) return
-        try {
-            val cur = mp.currentPosition / 1000
-            val dur = maxOf(mp.duration, 0) / 1000
-            tvAudioTime.text =
-                String.format(Locale.US, "%02d:%02d / %02d:%02d", cur / 60, cur % 60, dur / 60, dur % 60)
-        } catch (_: IllegalStateException) { }
-    }
-
-    private fun saveAudioPosition() {
-        val mp = mediaPlayer ?: return
-        if (!isPlayerPrepared || playerBookUri.isEmpty()) return
-        try {
-            prefs.edit().putInt("audiopos_$playerBookUri", mp.currentPosition).apply()
-        } catch (_: Exception) { }
-    }
-
-    private fun releasePlayer(save: Boolean = true) {
-        uiHandler.removeCallbacks(progressRunnable)
-        if (save) saveAudioPosition()
-        clearAbRepeat()
-        pausedByTransientLoss = false
-        abandonAudioFocus()
-        stopKeepAlive()
-        val mp = mediaPlayer
-        playerBookUri = ""
-        mediaPlayer = null          // 먼저 비워서 이전 플레이어의 콜백이 무시되도록 함
-        isPlayerPrepared = false
-        try { mp?.stop() } catch (_: Exception) { }
-        try { mp?.release() } catch (_: Exception) { }
-        btnPlayPause.text = "▶"
-        setAudioControlsEnabled(false)
-        seekBar.progress = 0
-        tvAudioTime.text = "오디오 없음"
-    }
-
-    // ═════════════ 키보드 단축키 설정 (블루투스/USB 하드웨어 키보드용) ═════════════
-    private fun buildKeyMapRows() {
-        val btns = ArrayList<TextView>()
-        for (i in keyActionLabels.indices) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dpToPx(4f), 0, dpToPx(4f))
-            }
-            val label = TextView(this).apply {
-                text = keyActionLabels[i]
-                setTextColor(Color.BLACK)
-                textSize = 16f
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            val keyBtn = TextView(this).apply {
-                text = "미지정"
-                setTextColor(Color.BLACK)
-                textSize = 14f
-                gravity = Gravity.CENTER
-                minWidth = dpToPx(110f)
-                setPadding(dpToPx(8f), 0, dpToPx(8f), 0)
-                isClickable = true
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, dpToPx(40f)
-                ).apply { setMargins(dpToPx(6f), 0, dpToPx(6f), 0) }
-                setOnClickListener {
-                    capturingKeyIndex = if (capturingKeyIndex == i) -1 else i
-                    updateKeyMapButtons()
-                }
-            }
-            val clearBtn = TextView(this).apply {
-                text = "✕"
-                setTextColor(Color.BLACK)
-                textSize = 14f
-                gravity = Gravity.CENTER
-                background = createBoxDrawable()
-                isClickable = true
-                layoutParams = LinearLayout.LayoutParams(dpToPx(40f), dpToPx(40f))
-                setOnClickListener {
-                    tempKeyCodes[i] = 0
-                    if (capturingKeyIndex == i) capturingKeyIndex = -1
-                    updateKeyMapButtons()
-                }
-            }
-            btns.add(keyBtn)
-            row.addView(label)
-            row.addView(keyBtn)
-            row.addView(clearBtn)
-            keyMapContainer.addView(row)
-        }
-        keyMapBtns = btns.toTypedArray()
-        updateKeyMapButtons()
-    }
-
-    private fun keyDisplayName(code: Int): String =
-        if (code == 0) "미지정" else KeyEvent.keyCodeToString(code).removePrefix("KEYCODE_")
-
-    private fun updateKeyMapButtons() {
-        if (!::keyMapBtns.isInitialized) return
-        for (i in keyMapBtns.indices) {
-            val capturing = capturingKeyIndex == i
-            keyMapBtns[i].text = if (capturing) "키를 누르세요…" else keyDisplayName(tempKeyCodes[i])
-            keyMapBtns[i].background = createBoxDrawable(bold = capturing)
-            keyMapBtns[i].setTypeface(null, if (capturing) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-        }
-    }
-
-    private fun assignKey(index: Int, code: Int) {
-        // 같은 키가 다른 동작에 이미 지정돼 있으면 그쪽을 해제
-        for (i in tempKeyCodes.indices) {
-            if (i != index && tempKeyCodes[i] == code) tempKeyCodes[i] = 0
-        }
-        tempKeyCodes[index] = code
-        capturingKeyIndex = -1
-        updateKeyMapButtons()
-    }
-
-    private fun cancelKeyCapture() {
-        capturingKeyIndex = -1
-        updateKeyMapButtons()
-    }
-
-    /** 하드웨어 키보드 단축키 처리 + 설정 화면의 키 지정(캡처) */
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val code = event.keyCode
-
-        // 1) 키 지정 대기 중: 이번에 눌린 키를 해당 동작에 연결 (모든 키 입력을 가로챔)
-        if (capturingKeyIndex >= 0) {
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                if (code == KeyEvent.KEYCODE_BACK) cancelKeyCapture() else assignKey(capturingKeyIndex, code)
-            }
-            return true
-        }
-
-        // 2) 설정 화면·검색어 입력 중에는 단축키 비활성 (타이핑과 충돌 방지)
-        if (currentScreen == "SETTINGS" || etSearchQuery.hasFocus()) return super.dispatchKeyEvent(event)
-
-        // 3) 지정된 단축키 실행 (꾹 누름 반복 입력은 무시)
-        if (code != KeyEvent.KEYCODE_UNKNOWN) {
-            val idx = keyCodes.indexOf(code)
-            if (idx >= 0) {
-                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                    when (idx) {
-                        0 -> togglePlayPause()
-                        1 -> seekBySeconds(-rewindSeconds)
-                        2 -> seekBySeconds(forwardSeconds)
-                        3 -> toggleAbRepeat()
-                    }
-                }
-                return true
-            }
-        }
-        return super.dispatchKeyEvent(event)
-    }
-
-    override fun onResume() {
-        super.onResume()
-        syncAudioUi()
-    }
-
-    override fun onPause() {
-        super.onPause()
-        uiHandler.removeCallbacks(saveRunnable)
-        saveCurrentState()
-    }
-
-    override fun onDestroy() {
-        loadToken++
-        restoreToken++
-        AudioKeepAliveService.onStopRequested = null
-        releasePlayer()
-        uiHandler.removeCallbacksAndMessages(null)
-        super.onDestroy()
-    }
-
-    // 상단(기기정보·배터리 등)과 하단 바를 표시: 흰 바탕 + 검은 아이콘/글씨
-    @Suppress("DEPRECATION")
-    private fun setupSystemBars() {
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.statusBarColor = Color.WHITE
-        window.navigationBarColor = Color.WHITE
-        WindowInsetsControllerCompat(window, window.decorView).let { controller ->
-            controller.show(WindowInsetsCompat.Type.systemBars())
-            controller.isAppearanceLightStatusBars = true
-            controller.isAppearanceLightNavigationBars = true
-        }
-    }
-
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (currentScreen == "VIEWER") {
-            val step = (scrollView.height * 0.85).toInt()
-            when (keyCode) {
-                KeyEvent.KEYCODE_VOLUME_UP -> {
-                    scrollView.smoothScrollBy(0, -step)
-                    return true
-                }
-                KeyEvent.KEYCODE_VOLUME_DOWN -> {
-                    scrollView.smoothScrollBy(0, step)
-                    return true
-                }
-            }
-        }
-        return super.onKeyDown(keyCode, event)
-    }
-}
+        } catch (_:
