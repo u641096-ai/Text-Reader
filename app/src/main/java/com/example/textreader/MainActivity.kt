@@ -317,12 +317,25 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ───────── 스타일 ─────────
-    private fun createBoxDrawable(filled: Boolean = false, bold: Boolean = false): GradientDrawable {
+    private fun createBoxDrawable(bold: Boolean = false): GradientDrawable {
         return GradientDrawable().apply {
-            setColor(if (filled) Color.BLACK else Color.WHITE)
+            setColor(Color.WHITE)
             setStroke(dpToPx(if (bold) 3f else 1.5f), Color.BLACK)
             cornerRadius = dpToPx(8f).toFloat()
         }
+    }
+
+    private fun updateBoxStyle(btn: TextView, active: Boolean) {
+        btn.background = createBoxDrawable(bold = active)
+        btn.setTextColor(Color.BLACK)
+    }
+
+    private fun updateTopBarButtonStyles() {
+        updateBoxStyle(btnHome, currentScreen == "HOME")
+        updateBoxStyle(btnFile, false)
+        updateBoxStyle(btnSearch, currentScreen == "VIEWER" && searchBar.visibility == View.VISIBLE)
+        updateBoxStyle(btnClose, false)
+        updateBoxStyle(btnSettings, currentScreen == "SETTINGS")
     }
 
     private fun applyButtonBorders() {
@@ -452,8 +465,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateSelectButtonUI() {
-        btnSelect.background = createBoxDrawable(filled = selectMode)
-        btnSelect.setTextColor(if (selectMode) Color.WHITE else Color.BLACK)
+        updateBoxStyle(btnSelect, selectMode)
     }
 
     private fun setSelectMode(on: Boolean) {
@@ -532,6 +544,7 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "먼저 파일을 열어주세요.", Toast.LENGTH_SHORT).show()
             } else {
                 searchBar.visibility = View.VISIBLE
+                updateTopBarButtonStyles()
                 etSearchQuery.requestFocus()
                 val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
                 imm.showSoftInput(etSearchQuery, InputMethodManager.SHOW_IMPLICIT)
@@ -590,7 +603,7 @@ class MainActivity : AppCompatActivity() {
 
         btnCloseSearch.setOnClickListener { hideSearchBar() }
 
-        // 설정 저장: 7개 값을 한 번에 저장
+        // 설정 저장: 값을 한 번에 저장
         btnSaveSettings.setOnClickListener { saveSettings() }
 
         // 스크롤할 때 현재 줄의 글자 오프셋·페이지 번호 계산 (위치 복원 중에는 무시)
@@ -761,6 +774,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun hideSearchBar() {
         searchBar.visibility = View.GONE
+        updateTopBarButtonStyles()
         hideKeyboard()
     }
 
@@ -781,6 +795,7 @@ class MainActivity : AppCompatActivity() {
         bottomBar.visibility = if (screen == "HOME") View.VISIBLE else View.GONE
 
         topBar.visibility = View.VISIBLE
+        updateTopBarButtonStyles()
         if (screen == "HOME") {
             refreshFileListUI()
         } else if (selectMode) {
