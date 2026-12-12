@@ -204,7 +204,7 @@
             android:overScrollMode="never"
             android:scrollbars="vertical">
 
-            <TextView
+            <com.example.textreader.BracketTextView
                 android:id="@+id/tvContent"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
